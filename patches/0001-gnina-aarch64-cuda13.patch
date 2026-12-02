@@ -1,0 +1,49 @@
+0001-gnina-aarch64-cuda13.patch -- BUILD CONFIGURATION ONLY (CMakeLists.txt); no source, scoring or model change.
+Against gnina/gnina @ 0002d8b. Three changes:
+ 1. TORCH_CUDA_ARCH_LIST for CUDA >= 13 gains 10.0;12.0;12.0+PTX (Blackwell). In this recipe the list is also set on
+    the command line (-DTORCH_CUDA_ARCH_LIST=12.0), which takes precedence, so this edit is only the default.
+ 2. CMAKE_CUDA_ARCHITECTURES was hardcoded to "all-major", silently ignoring any command-line value; it becomes the
+    settable cache variable GNINA_CUDA_ARCHITECTURES (default still "all-major"), so a build can target sm_120 alone.
+ 3. On aarch64, define EIGEN_DONT_VECTORIZE: nvcc cannot parse GCC 13's arm_neon.h, which the bundled Eigen 3.2
+    includes when NEON is available. Eigen vectorisation is only used in spline setup code.
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1880f23..c7c9103 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -78,8 +78,9 @@ elseif (CUDA_VERSION_MAJOR EQUAL 12)
+     # CUDA 12.x (adds Hopper sm_90, drops older < sm_50)
+     set(TORCH_CUDA_ARCH_LIST "6.0;7.0;7.5;8.0;8.6;8.9;9.0" CACHE STRING "Supported GPU architectures for CUDA 12")
+ elseif (CUDA_VERSION_MAJOR GREATER_EQUAL 13)
+-    # Future-proof default (assume Hopper+)
+-    set(TORCH_CUDA_ARCH_LIST "7.5;8.0;8.6;8.9;9.0;9.0+PTX" CACHE STRING "Supported GPU architectures for CUDA ≥13")
++    # CUDA 13.x (adds Blackwell sm_100/sm_120; sm_121 (GB10) also runs sm_120 code;
++    # 12.1 is accepted by nvcc 13.0 too but has not been tested on hardware here)
++    set(TORCH_CUDA_ARCH_LIST "7.5;8.0;8.6;8.9;9.0;9.0+PTX;10.0;12.0;12.0+PTX" CACHE STRING "Supported GPU architectures for CUDA ≥13")
+ else()
+     message(WARNING "Unrecognized CUDA version: ${CUDAToolkit_VERSION}, using a generic arch list")
+     set(TORCH_CUDA_ARCH_LIST "7.5;8.0;8.6")
+@@ -91,7 +92,22 @@ else()
+   find_package(Torch)
+ endif()
+ 
+-set(CMAKE_CUDA_ARCHITECTURES "all-major")
++# Upstream set CMAKE_CUDA_ARCHITECTURES "all-major" unconditionally here, which silently
++# discarded any -DCMAKE_CUDA_ARCHITECTURES from the command line (note find_package(Torch)
++# above *clears* CMAKE_CUDA_ARCHITECTURES, so an `if(NOT ...)` guard is not enough).
++# "all-major" works (nvcc 13.0 includes sm_120) but builds six architectures; make the
++# list a settable cache variable so a build can target one (e.g. 120 for GB10).
++set(GNINA_CUDA_ARCHITECTURES "all-major" CACHE STRING "CUDA architectures to build for")
++set(CMAKE_CUDA_ARCHITECTURES "${GNINA_CUDA_ARCHITECTURES}")
++
++# aarch64: nvcc's frontend cannot parse GCC 13's arm_neon.h ("error: identifier
++# \"float16x4x2_t\" is undefined"), which the bundled Eigen 3.2 includes whenever NEON is
++# available, so every .cu that reaches splines.h -> Eigen/Core fails. Eigen vectorization
++# is only used by the spline setup code; disable it for host and device alike so the
++# Eigen ABI stays identical across translation units.
++if(CMAKE_SYSTEM_PROCESSOR MATCHES "aarch64|arm64")
++  add_definitions(-DEIGEN_DONT_VECTORIZE)
++endif()
+ 
+ if (NOT Torch_FOUND)
+     message(STATUS "Torch not found, fetching via FetchContent")

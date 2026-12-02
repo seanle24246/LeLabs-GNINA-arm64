@@ -1,0 +1,29 @@
+0002-libmolgrid-aarch64-cuda13.patch -- BUILD CONFIGURATION ONLY (CMakeLists.txt); no source change.
+Against gnina/libmolgrid @ e11f058. Two changes:
+ 1. Drop -Werror: boost::python's extract.hpp triggers -Wmaybe-uninitialized under GCC 13 on aarch64, which -Werror
+    turns into a build failure in python/bindings_grids.cpp. The warning is still printed.
+ 2. CMAKE_CUDA_ARCHITECTURES was hardcoded to "all-major" after the cache variable, so a command-line value was
+    ignored; set it to 120 (sm_120; the GB10 is sm_121 and runs sm_120 code).
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index f38322c..608040f 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -55,7 +55,7 @@ set(CMAKE_CXX_STANDARD 17)
+ set(CMAKE_CUDA_STANDARD 17)
+ 
+ if(CMAKE_CXX_COMPILER_ID MATCHES GNU)
+-    set(CMAKE_CXX_FLAGS         "${CMAKE_CXX_FLAGS} -Wall -Wno-unknown-pragmas -Werror")
++    set(CMAKE_CXX_FLAGS         "${CMAKE_CXX_FLAGS} -Wall -Wno-unknown-pragmas")
+     set(CMAKE_CXX_FLAGS_DEBUG   "-O0 -g3")
+     if (BUILD_COVERAGE)
+ 	set(CMAKE_CXX_FLAGS_RELEASE "-O3 -g -fprofile-arcs -ftest-coverage")
+@@ -64,7 +64,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES GNU)
+     endif()	
+ endif()
+ 
+-set(CMAKE_CUDA_ARCHITECTURES "all-major")
++set(CMAKE_CUDA_ARCHITECTURES "120")
+ 
+ set(CMAKE_CUDA_FLAGS_RELEASE "-O3 -g -lineinfo")
+ set(CMAKE_CUDA_FLAGS_DEBUG "-O0 -g -G")

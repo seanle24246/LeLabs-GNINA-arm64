@@ -1,0 +1,30 @@
+# GNINA for aarch64 + CUDA 13 (NVIDIA GB10 / DGX Spark, sm_121 via sm_120 code), built from upstream source on top
+# of the dependency image. Patch 0001 is build configuration only; see the header in the patch file.
+#
+# Build (from the repository root, after Dockerfile.deps):
+#   docker build --memory 40g --memory-swap 40g -f Dockerfile.gnina -t gnina:arm64-cuda13-sm120 .
+ARG DEPS_IMAGE=gnina-deps:arm64-cuda13
+FROM ${DEPS_IMAGE}
+
+ARG GNINA_COMMIT=0002d8b
+COPY patches/0001-gnina-aarch64-cuda13.patch /tmp/
+
+RUN git clone https://github.com/gnina/gnina.git /opt/gnina \
+ && cd /opt/gnina && git checkout -q ${GNINA_COMMIT} \
+ && git apply /tmp/0001-gnina-aarch64-cuda13.patch \
+ && TORCH_CMAKE=$(python3 -c 'import torch,os;print(os.path.join(os.path.dirname(torch.__file__),"share","cmake"))') \
+ && cmake -S /opt/gnina -B /opt/gnina/build \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DGNINA_CUDA_ARCHITECTURES=120 \
+      -DTORCH_CUDA_ARCH_LIST=12.0 \
+      -DCMAKE_PREFIX_PATH="$TORCH_CMAKE" \
+      -DCMAKE_INSTALL_PREFIX=/usr/local \
+      -DLIBMOLGRID_INCLUDE_DIR=/usr/local/include \
+      -DLIBMOLGRID_LIBRARY=/usr/local/lib/libmolgrid.so \
+ && cmake --build /opt/gnina/build -j8 \
+ && cmake --install /opt/gnina/build \
+ && rm -rf /opt/gnina/build
+
+# gnina's RPATH covers only <prefix>/lib and <prefix>/lib/gnina; libtorch (and libcudnn.so.9) live in the pip wheel.
+ENV LD_LIBRARY_PATH=/usr/local/lib:/usr/local/lib/gnina:/usr/local/lib/python3.12/dist-packages/torch/lib:/usr/local/cuda/lib64
+WORKDIR /data

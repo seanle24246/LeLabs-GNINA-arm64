@@ -1,0 +1,58 @@
+# GNINA dependency image for aarch64 + CUDA 13 (NVIDIA GB10 / DGX Spark, sm_121).
+#
+# CUDA 13 devel base, the cu130 aarch64 PyTorch wheel (for libtorch), OpenBabel (dkoes fork, as the GNINA README
+# asks) and libmolgrid built for sm_120. The GB10 is sm_121 and runs sm_120 code.
+#
+# Build (from the repository root):
+#   docker build --memory 40g --memory-swap 40g -f Dockerfile.deps -t gnina-deps:arm64-cuda13 .
+FROM nvidia/cuda:13.0.1-devel-ubuntu24.04@sha256:7d2f6a8c2071d911524f95061a0db363e24d27aa51ec831fcccf9e76eb72bc92
+
+ENV DEBIAN_FRONTEND=noninteractive
+ENV CUDA_HOME=/usr/local/cuda
+ENV PATH=$CUDA_HOME/bin:$PATH
+ENV LD_LIBRARY_PATH=$CUDA_HOME/lib64:$LD_LIBRARY_PATH
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential cmake git wget curl ca-certificates pkg-config \
+      libboost-all-dev libeigen3-dev libgoogle-glog-dev \
+      libprotobuf-dev protobuf-compiler libhdf5-dev libatlas-base-dev \
+      libjsoncpp-dev zlib1g-dev libxml2-dev swig \
+      python3-dev python3-pip python3-numpy python3-pytest python3-venv \
+    && rm -rf /var/lib/apt/lists/*
+
+# libtorch for aarch64 + CUDA 13. There is no aarch64 libtorch zip, so libtorch comes from the cu130
+# manylinux_2_28_aarch64 wheel. 2.9.1 is the oldest cu130 build, the closest to the torch API GNINA 1.3 targets.
+RUN pip3 install --break-system-packages --no-cache-dir \
+      --index-url https://download.pytorch.org/whl/cu130 torch==2.9.1+cu130
+# numpy comes from apt (python3-numpy): on Ubuntu 24.04 a pip-installed numpy fails to replace the Debian one.
+RUN pip3 install --break-system-packages --no-cache-dir pyquaternion six
+
+# OpenBabel 3.1.x, dkoes fork (bond-order fixes the GNINA README asks for), pinned to the commit this recipe was
+# validated with.
+ARG OPENBABEL_COMMIT=1439c69abcb9107c090a13732c8cd75f971f0a46
+RUN git clone https://github.com/dkoes/openbabel.git /opt/openbabel \
+ && git -C /opt/openbabel checkout -q ${OPENBABEL_COMMIT} \
+ && cmake -S /opt/openbabel -B /opt/openbabel/build \
+      -DCMAKE_BUILD_TYPE=Release -DWITH_MAEPARSER=OFF -DWITH_COORDGEN=OFF \
+      -DPYTHON_BINDINGS=ON -DRUN_SWIG=ON \
+ && cmake --build /opt/openbabel/build -j8 \
+ && cmake --install /opt/openbabel/build \
+ && rm -rf /opt/openbabel/build
+
+# libmolgrid, built separately so the sm_120 target reaches it (GNINA's fallback ExternalProject_Add passes only
+# CMAKE_INSTALL_PREFIX). Patch 0002 is build configuration only; see the header in the patch file.
+ARG LIBMOLGRID_COMMIT=e11f058
+COPY patches/0002-libmolgrid-aarch64-cuda13.patch /tmp/
+RUN git clone https://github.com/gnina/libmolgrid.git /opt/libmolgrid \
+ && cd /opt/libmolgrid && git checkout -q ${LIBMOLGRID_COMMIT} \
+ && git apply /tmp/0002-libmolgrid-aarch64-cuda13.patch \
+ && cmake -S /opt/libmolgrid -B /opt/libmolgrid/build \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_CUDA_ARCHITECTURES=120 \
+      -DCMAKE_INSTALL_PREFIX=/usr/local \
+ && cmake --build /opt/libmolgrid/build -j8 \
+ && cmake --install /opt/libmolgrid/build
+
+ENV LD_LIBRARY_PATH=/usr/local/lib:$LD_LIBRARY_PATH
+RUN ldconfig
+WORKDIR /work
